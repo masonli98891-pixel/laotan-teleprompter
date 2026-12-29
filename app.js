@@ -37,6 +37,8 @@
     textWidth: 85,
     lineHeight: 1.55,
     countdown: 5,
+    mirrorFrontPreview: true,
+    mirrorFrontRecord: true,
     autoHide: true,
     fitContain: false,
     focusGuide: true,
@@ -79,6 +81,8 @@
   let recTimerId = null;
   let previewObjectUrl = null;
   let previewFile = null;
+  let mirrorPipeline = null;
+  let recordedWasMirrored = false;
 
   let isPlaying = false;
   let virtualScrollTop = 0;
@@ -252,16 +256,21 @@
     document.querySelectorAll('.chip-btn[data-countdown]').forEach((btn) => {
       btn.classList.toggle('is-active', Number(btn.dataset.countdown) === settings.countdown);
     });
+    const mfp = $('#toggle-mirror-front-preview');
+    const mfr = $('#toggle-mirror-front-record');
     const ah = $('#toggle-auto-hide');
     const fc = $('#toggle-fit-contain');
     const fg = $('#toggle-focus-guide');
     const mt = $('#toggle-mirror-text');
     const wl = $('#toggle-wake-lock');
+    if (mfp) mfp.checked = settings.mirrorFrontPreview !== false;
+    if (mfr) mfr.checked = settings.mirrorFrontRecord !== false;
     if (ah) ah.checked = settings.autoHide !== false;
     if (fc) fc.checked = !!settings.fitContain;
     if (fg) fg.checked = settings.focusGuide;
     if (mt) mt.checked = settings.mirrorText;
     if (wl) wl.checked = settings.wakeLock;
+    applyMirrorClass();
     cameraPreview.classList.toggle('fit-contain', !!settings.fitContain);
   }
 
@@ -490,8 +499,95 @@
   }
 
   function applyMirrorClass() {
-    const isFront = settings.facingMode === 'user';
-    cameraPreview.classList.toggle('mirror-front', isFront);
+    const shouldMirror = settings.facingMode === 'user' && settings.mirrorFrontPreview !== false;
+    cameraPreview.classList.toggle('mirror-front', shouldMirror);
+  }
+
+  function stopMirrorPipeline() {
+    if (mirrorPipeline) {
+      try {
+        mirrorPipeline.stop();
+      } catch (_) { /* ignore */ }
+      mirrorPipeline = null;
+    }
+  }
+
+  function createMirroredRecordStream() {
+    stopMirrorPipeline();
+    if (settings.facingMode !== 'user' || settings.mirrorFrontRecord === false) {
+      return null;
+    }
+    const vw = cameraPreview.videoWidth;
+    const vh = cameraPreview.videoHeight;
+    if (!vw || !vh) return null;
+    if (typeof HTMLCanvasElement === 'undefined' || typeof HTMLCanvasElement.prototype.captureStream !== 'function') {
+      return null;
+    }
+    try {
+      const maxEdge = 1920;
+      const scale = Math.max(vw, vh) > maxEdge ? maxEdge / Math.max(vw, vh) : 1;
+      const cw = Math.max(2, Math.round(vw * scale));
+      const ch = Math.max(2, Math.round(vh * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+
+      let active = true;
+      let rafId = null;
+      let rvfcId = null;
+      const drawFrame = () => {
+        if (!active) return;
+        ctx.setTransform(-1, 0, 0, 1, cw, 0);
+        ctx.drawImage(cameraPreview, 0, 0, cw, ch);
+      };
+      const tickRvfc = () => {
+        if (!active) return;
+        drawFrame();
+        rvfcId = cameraPreview.requestVideoFrameCallback(tickRvfc);
+      };
+      const tickRaf = () => {
+        if (!active) return;
+        drawFrame();
+        rafId = requestAnimationFrame(tickRaf);
+      };
+
+      drawFrame();
+      const canvasStream = canvas.captureStream(30);
+      const videoTracks = canvasStream.getVideoTracks();
+      if (!videoTracks.length) {
+        active = false;
+        return null;
+      }
+
+      if (typeof cameraPreview.requestVideoFrameCallback === 'function') {
+        rvfcId = cameraPreview.requestVideoFrameCallback(tickRvfc);
+      } else {
+        rafId = requestAnimationFrame(tickRaf);
+      }
+
+      const combined = new MediaStream();
+      videoTracks.forEach((t) => combined.addTrack(t));
+      cameraStream.getAudioTracks().forEach((t) => combined.addTrack(t));
+
+      mirrorPipeline = {
+        stop() {
+          active = false;
+          if (rafId != null) cancelAnimationFrame(rafId);
+          if (rvfcId != null && typeof cameraPreview.cancelVideoFrameCallback === 'function') {
+            try { cameraPreview.cancelVideoFrameCallback(rvfcId); } catch (_) { /* ignore */ }
+          }
+          videoTracks.forEach((t) => {
+            try { t.stop(); } catch (_) { /* ignore */ }
+          });
+        },
+      };
+      return combined;
+    } catch (_) {
+      stopMirrorPipeline();
+      return null;
+    }
   }
 
   async function flipCamera() {
@@ -842,12 +938,12 @@
     const vid = $('#record-preview-video');
     vid.src = previewObjectUrl;
     const mb = (blob.size / (1024 * 1024)).toFixed(2);
-    const dur = vid.duration && isFinite(vid.duration) ? formatDuration(vid.duration) : '—';
+    const mirrorTag = recordedWasMirrored ? ' · 前置镜像' : '';
     vid.onloadedmetadata = () => {
       $('#record-meta').textContent =
-        '时长 ' + formatDuration(vid.duration) + ' · 大小 ' + mb + ' MB · 格式 ' + (recordMime || blob.type || '未知');
+        '时长 ' + formatDuration(vid.duration) + ' · 大小 ' + mb + ' MB · 格式 ' + (recordMime || blob.type || '未知') + mirrorTag;
     };
-    $('#record-meta').textContent = '大小 ' + mb + ' MB · 格式 ' + (recordMime || blob.type || '未知');
+    $('#record-meta').textContent = '大小 ' + mb + ' MB · 格式 ' + (recordMime || blob.type || '未知') + mirrorTag;
     const dl = $('#btn-download-video');
     dl.href = previewObjectUrl;
     dl.download = '口播录制.' + recordExt;
@@ -880,6 +976,9 @@
   function startRecordingCore() {
     if (!cameraStream || isRecording) return;
     recordedChunks = [];
+    const mirroredStream = createMirroredRecordStream();
+    const recordStream = mirroredStream || cameraStream;
+    recordedWasMirrored = !!mirroredStream;
     recordMime = pickRecorderMime();
     recordExt = mimeToExt(recordMime);
     const highOpts = {
@@ -889,14 +988,22 @@
     };
     const fallbackOpts = recordMime ? { mimeType: recordMime } : undefined;
     try {
-      mediaRecorder = new MediaRecorder(cameraStream, highOpts);
+      mediaRecorder = new MediaRecorder(recordStream, highOpts);
     } catch {
       try {
-        mediaRecorder = new MediaRecorder(cameraStream, fallbackOpts);
+        mediaRecorder = new MediaRecorder(recordStream, fallbackOpts);
       } catch {
-        mediaRecorder = new MediaRecorder(cameraStream);
-        recordMime = mediaRecorder.mimeType || '';
-        recordExt = mimeToExt(recordMime);
+        try {
+          mediaRecorder = new MediaRecorder(recordStream);
+          recordMime = mediaRecorder.mimeType || '';
+          recordExt = mimeToExt(recordMime);
+        } catch {
+          stopMirrorPipeline();
+          recordedWasMirrored = false;
+          mediaRecorder = new MediaRecorder(cameraStream);
+          recordMime = mediaRecorder.mimeType || '';
+          recordExt = mimeToExt(recordMime);
+        }
       }
     }
     mediaRecorder.ondataavailable = (e) => {
@@ -909,6 +1016,7 @@
       recBadge.classList.add('hidden');
       clearInterval(recTimerId);
       recTimerId = null;
+      stopMirrorPipeline();
       stopCamera();
       updateCameraResBadge();
       showRecordPreview(blob, recordMime || blob.type);
@@ -996,6 +1104,15 @@
       });
     });
 
+    $('#toggle-mirror-front-preview').addEventListener('change', (e) => {
+      settings.mirrorFrontPreview = e.target.checked;
+      saveSettings();
+      applyMirrorClass();
+    });
+    $('#toggle-mirror-front-record').addEventListener('change', (e) => {
+      settings.mirrorFrontRecord = e.target.checked;
+      saveSettings();
+    });
     $('#toggle-auto-hide').addEventListener('change', (e) => {
       settings.autoHide = e.target.checked;
       saveSettings();
@@ -1179,8 +1296,8 @@
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (refreshing) return;
-      if (sessionStorage.getItem('laotan_sw_reloaded_v5')) return;
-      sessionStorage.setItem('laotan_sw_reloaded_v5', '1');
+      if (sessionStorage.getItem('laotan_sw_reloaded_v6')) return;
+      sessionStorage.setItem('laotan_sw_reloaded_v6', '1');
       refreshing = true;
       window.location.reload();
     });

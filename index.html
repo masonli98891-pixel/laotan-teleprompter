@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=5">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
   <div id="app" data-mode="camera" data-ui-visible="true">
@@ -109,7 +109,7 @@
     <aside id="drawer-settings" class="drawer" aria-label="调参面板" data-testid="drawer-settings" hidden>
       <div class="drawer-sheet">
         <header class="drawer-head">
-          <h2>调参 <span class="ver-tag">v5</span></h2>
+          <h2>调参 <span class="ver-tag">v6</span></h2>
           <button type="button" id="close-settings" class="icon-btn" aria-label="关闭调参面板">✕</button>
         </header>
         <label class="field" for="range-speed"><span>滚动速度</span><span class="field-val-wrap"><span id="val-speed" class="field-val">60</span> px/s</span></label>
@@ -130,6 +130,8 @@
           <button type="button" class="chip-btn" data-countdown="3" aria-label="倒计时三秒">3 秒</button>
           <button type="button" class="chip-btn is-active" data-countdown="5" aria-label="倒计时五秒">5 秒</button>
         </fieldset>
+        <label class="toggle-row"><input type="checkbox" id="toggle-mirror-front-preview" checked aria-label="前置预览自动镜像" data-testid="toggle-mirror-front-preview"> 前置预览自动镜像</label>
+        <label class="toggle-row"><input type="checkbox" id="toggle-mirror-front-record" checked aria-label="前置成片自动镜像" data-testid="toggle-mirror-front-record"> 前置成片自动镜像（与预览一致）</label>
         <label class="toggle-row"><input type="checkbox" id="toggle-auto-hide" checked aria-label="自动隐藏控制栏" data-testid="toggle-auto-hide"> 自动隐藏控制栏（轻触屏幕呼出）</label>
         <label class="toggle-row"><input type="checkbox" id="toggle-fit-contain" aria-label="镜头完整视野不裁切" data-testid="toggle-fit-contain"> 镜头完整视野（防全屏放大裁切）</label>
         <label class="toggle-row"><input type="checkbox" id="toggle-focus-guide" checked aria-label="焦距引导线"> 焦距引导线</label>
@@ -177,6 +179,6 @@
       </div>
     </dialog>
   </div>
-  <script src="./app.js?v=5"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>
