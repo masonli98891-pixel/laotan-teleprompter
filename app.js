@@ -31,7 +31,8 @@
   const DEFAULT_SETTINGS = {
     speed: 60,
     fontSize: 32,
-    bgOpacity: 70,
+    bgOpacity: 0,
+    bgTransparentV5: true,
     textOpacity: 100,
     textWidth: 85,
     lineHeight: 1.55,
@@ -101,7 +102,13 @@
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (!raw) return { ...DEFAULT_SETTINGS };
-      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      const parsed = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      if (!JSON.parse(raw).bgTransparentV5) {
+        parsed.bgOpacity = 0;
+        parsed.bgTransparentV5 = true;
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(parsed));
+      }
+      return parsed;
     } catch {
       return { ...DEFAULT_SETTINGS };
     }
@@ -142,10 +149,16 @@
   function loadLayout() {
     try {
       const raw = localStorage.getItem(LAYOUT_KEY);
-      if (!raw) return { topPx: null, heightPx: null };
-      return JSON.parse(raw);
+      if (!raw) return { topPx: null, heightPx: null, topHugV5: true };
+      const parsed = JSON.parse(raw);
+      if (!parsed.topHugV5) {
+        const next = { topPx: null, heightPx: null, topHugV5: true };
+        localStorage.setItem(LAYOUT_KEY, JSON.stringify(next));
+        return next;
+      }
+      return parsed;
     } catch {
-      return { topPx: null, heightPx: null };
+      return { topPx: null, heightPx: null, topHugV5: true };
     }
   }
 
@@ -273,14 +286,18 @@
   }
 
   function updateScrollPads() {
-    const h = scrollEl.clientHeight || window.innerHeight * 0.35;
+    const h = scrollEl.clientHeight || window.innerHeight * 0.3;
+    if (settings.mode === 'camera') {
+      padTop().style.minHeight = Math.max(4, Math.floor(h * 0.05)) + 'px';
+      padBottom().style.minHeight = Math.max(60, Math.floor(h * 0.50)) + 'px';
+      return;
+    }
     if (h < 500) {
       padTop().style.minHeight = Math.max(18, Math.floor(h * 0.14)) + 'px';
       padBottom().style.minHeight = Math.max(40, Math.floor(h * 0.24)) + 'px';
     } else {
-      const pad = Math.max(80, Math.floor(h * 0.30));
-      padTop().style.minHeight = pad + 'px';
-      padBottom().style.minHeight = pad + 'px';
+      padTop().style.minHeight = Math.max(48, Math.floor(h * 0.18)) + 'px';
+      padBottom().style.minHeight = Math.max(80, Math.floor(h * 0.30)) + 'px';
     }
   }
 
@@ -489,18 +506,20 @@
       prompterCard.style.height = '';
       return;
     }
-    const topDefault = Math.max(
-      parseInt(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0,
+    const safeTop = Math.max(
+      parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0,
       0
-    ) + 52;
+    );
+    const topDefault = safeTop + 6;
     const top = layout.topPx != null ? layout.topPx : topDefault;
-    const height = layout.heightPx != null ? layout.heightPx : Math.min(window.innerHeight * 0.42, window.innerHeight * 0.72);
+    const defaultH = Math.min(Math.round(window.innerHeight * 0.30), 270);
+    const height = layout.heightPx != null ? layout.heightPx : defaultH;
     prompterCard.style.top = top + 'px';
     prompterCard.style.height = Math.max(120, Math.min(height, window.innerHeight * 0.72)) + 'px';
   }
 
   function clampLayoutTop(px) {
-    const minTop = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0) + 48;
+    const minTop = Math.max(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0, 0) + 4;
     const maxTop = window.innerHeight - 120 - bottomBarHeight() - 40;
     return Math.min(Math.max(px, minTop), Math.max(minTop, maxTop));
   }
@@ -1157,7 +1176,17 @@
 
   function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (refreshing) return;
+      if (sessionStorage.getItem('laotan_sw_reloaded_v5')) return;
+      sessionStorage.setItem('laotan_sw_reloaded_v5', '1');
+      refreshing = true;
+      window.location.reload();
+    });
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      if (reg && typeof reg.update === 'function') reg.update().catch(() => {});
+    }).catch(() => {});
   }
 
   function init() {
