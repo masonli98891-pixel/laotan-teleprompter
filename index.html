@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>口播提词器</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" data-mode="camera" data-ui-visible="true">
+    <header id="top-bar" class="top-bar" aria-label="顶部状态与快捷栏">
+      <div class="seg-control" role="tablist" aria-label="模式切换">
+        <button type="button" id="mode-camera" class="seg-btn is-active" role="tab" aria-selected="true" aria-label="拍摄模式" data-testid="mode-camera">拍摄</button>
+        <button type="button" id="mode-prompter" class="seg-btn" role="tab" aria-selected="false" aria-label="纯提词模式" data-testid="mode-prompter">纯提词</button>
+      </div>
+      <div id="rec-badge" class="rec-badge hidden" aria-live="polite" aria-label="录制计时">
+        <span class="rec-dot" aria-hidden="true"></span>
+        <span id="rec-time">00:00</span>
+      </div>
+      <div class="top-actions">
+        <button type="button" id="btn-flip-camera" class="icon-btn" aria-label="切换前置后置镜头" data-testid="flip-camera" title="切换镜头">⟳</button>
+        <button type="button" id="btn-hide-ui" class="icon-btn" aria-label="隐藏界面" data-testid="hide-ui" title="隐藏界面">◐</button>
+      </div>
+    </header>
+
+    <div id="camera-error-banner" class="camera-banner hidden" role="alert" data-testid="camera-error-banner">
+      <p id="camera-error-text">无法使用摄像头</p>
+      <div class="camera-banner-actions">
+        <button type="button" id="btn-retry-camera" aria-label="重试摄像头">重试摄像头</button>
+        <button type="button" id="btn-error-to-prompter" aria-label="切到纯提词模式">切到纯提词模式</button>
+      </div>
+    </div>
+
+    <main class="stage">
+      <div id="camera-layer" class="camera-layer" data-testid="camera-layer">
+        <video
+          id="camera-preview"
+          class="camera-preview mirror-front"
+          playsinline
+          webkit-playsinline
+          autoplay
+          muted
+          aria-label="相机预览"
+          data-testid="camera-preview"
+        ></video>
+      </div>
+
+      <article
+        id="prompter-card"
+        class="prompter-card"
+        data-testid="prompter-card"
+        aria-label="提词区域"
+      >
+        <div id="drag-handle-top" class="handle-bar handle-top" aria-label="拖动调整提词窗垂直位置" data-testid="drag-handle-top">
+          <span class="handle-grip"></span>
+        </div>
+        <div id="focus-guide" class="focus-guide" aria-hidden="true" data-testid="focus-guide">
+          <span class="focus-pointer"></span>
+        </div>
+        <div
+          id="scroll-viewport"
+          class="scroll-viewport"
+          tabindex="0"
+          aria-label="提词滚动区域"
+          data-testid="scroll-viewport"
+        >
+          <div id="scroll-pad-top" class="scroll-pad"></div>
+          <div id="script-display" class="script-display" data-testid="script-display"></div>
+          <div id="scroll-pad-bottom" class="scroll-pad"></div>
+        </div>
+        <div id="resize-handle-bottom" class="handle-bar handle-bottom" aria-label="拖动调整提词窗高度" data-testid="resize-handle-bottom">
+          <span class="handle-grip"></span>
+        </div>
+      </article>
+    </main>
+
+    <footer id="bottom-bar" class="bottom-bar" aria-label="底部主控制栏">
+      <div class="speed-row">
+        <button type="button" id="speed-down" class="mini-btn" aria-label="降低滚动速度">−</button>
+        <span id="speed-pill" class="speed-pill" data-testid="speed-pill">60 px/s</span>
+        <button type="button" id="speed-up" class="mini-btn" aria-label="提高滚动速度">+</button>
+        <span id="stats-hint" class="stats-hint" aria-live="polite"></span>
+      </div>
+      <div class="main-controls">
+        <button type="button" id="btn-scripts" class="ctrl-btn" aria-label="打开稿件管理" data-testid="btn-scripts">稿件</button>
+        <button type="button" id="btn-scroll-top" class="ctrl-btn" aria-label="回到顶部" data-testid="btn-scroll-top">回顶部</button>
+        <button type="button" id="btn-play-pause" class="play-btn" aria-label="播放或暂停" data-testid="btn-play-pause" aria-pressed="false">▶</button>
+        <button type="button" id="btn-record" class="record-btn" aria-label="开始或停止录制" data-testid="btn-record" aria-pressed="false">
+          <span class="record-inner"></span>
+        </button>
+        <button type="button" id="btn-settings" class="ctrl-btn" aria-label="打开调参面板" data-testid="btn-settings">调参</button>
+      </div>
+    </footer>
+
+    <button type="button" id="restore-ui-capsule" class="restore-capsule hidden" aria-label="显示控制" data-testid="restore-ui">显示控制</button>
+    <p id="immersive-hint" class="immersive-hint hidden" aria-hidden="true">轻触屏幕继续</p>
+
+    <div id="countdown-overlay" class="countdown-overlay hidden" aria-live="assertive" data-testid="countdown-overlay">
+      <span id="countdown-num"></span>
+    </div>
+
+    <aside id="drawer-settings" class="drawer" aria-label="调参面板" data-testid="drawer-settings" hidden>
+      <div class="drawer-sheet">
+        <header class="drawer-head">
+          <h2>调参</h2>
+          <button type="button" id="close-settings" class="icon-btn" aria-label="关闭调参面板">✕</button>
+        </header>
+        <label class="field" for="range-speed"><span>滚动速度</span><span class="field-val-wrap"><span id="val-speed" class="field-val">60</span> px/s</span></label>
+        <input type="range" id="range-speed" min="10" max="180" step="5" value="60" aria-label="滚动速度滑块" data-testid="range-speed">
+        <label class="field" for="range-font"><span>字体大小</span><span class="field-val-wrap"><span id="val-font" class="field-val">32</span> px</span></label>
+        <input type="range" id="range-font" min="18" max="56" step="1" value="32" aria-label="字体大小滑块" data-testid="range-font">
+        <label class="field" for="range-bg-opacity"><span>背景透明度</span><span class="field-val-wrap"><span id="val-bg-opacity" class="field-val">70</span>%</span></label>
+        <input type="range" id="range-bg-opacity" min="0" max="95" step="1" value="70" aria-label="背景透明度滑块" data-testid="range-bg-opacity">
+        <label class="field" for="range-text-opacity"><span>文字不透明度</span><span class="field-val-wrap"><span id="val-text-opacity" class="field-val">100</span>%</span></label>
+        <input type="range" id="range-text-opacity" min="35" max="100" step="1" value="100" aria-label="文字不透明度滑块" data-testid="range-text-opacity">
+        <label class="field" for="range-text-width"><span>文本区宽度</span><span class="field-val-wrap"><span id="val-text-width" class="field-val">85</span>%</span></label>
+        <input type="range" id="range-text-width" min="55" max="100" step="1" value="85" aria-label="文本区宽度滑块" data-testid="range-text-width">
+        <label class="field" for="range-line-height"><span>行距</span><span class="field-val-wrap"><span id="val-line-height" class="field-val">1.55</span></span></label>
+        <input type="range" id="range-line-height" min="1.2" max="2.2" step="0.05" value="1.55" aria-label="行距滑块" data-testid="range-line-height">
+        <fieldset class="field-group" aria-label="录制倒计时">
+          <legend>录制倒计时</legend>
+          <button type="button" class="chip-btn" data-countdown="0" aria-label="倒计时关闭">关闭</button>
+          <button type="button" class="chip-btn" data-countdown="3" aria-label="倒计时三秒">3 秒</button>
+          <button type="button" class="chip-btn is-active" data-countdown="5" aria-label="倒计时五秒">5 秒</button>
+        </fieldset>
+        <label class="toggle-row"><input type="checkbox" id="toggle-focus-guide" checked aria-label="焦距引导线"> 焦距引导线</label>
+        <label class="toggle-row"><input type="checkbox" id="toggle-mirror-text" aria-label="文字镜像分光镜"> 文字镜像（分光镜）</label>
+        <label class="toggle-row"><input type="checkbox" id="toggle-wake-lock" aria-label="屏幕常亮"> 屏幕常亮</label>
+        <button type="button" id="btn-reset-settings" class="secondary-btn" aria-label="恢复默认参数">恢复默认参数</button>
+      </div>
+    </aside>
+
+    <aside id="drawer-scripts" class="drawer" aria-label="稿件管理" data-testid="drawer-scripts" hidden>
+      <div class="drawer-sheet drawer-scripts-sheet">
+        <header class="drawer-head">
+          <h2>稿件</h2>
+          <button type="button" id="close-scripts" class="icon-btn" aria-label="关闭稿件管理">✕</button>
+        </header>
+        <ul id="script-list" class="script-list" aria-label="稿件列表"></ul>
+        <button type="button" id="btn-new-script" class="secondary-btn" aria-label="新建稿件" data-testid="btn-new-script">+ 新建稿件</button>
+        <label class="field" for="script-title">标题</label>
+        <input type="text" id="script-title" class="text-input" aria-label="稿件标题" data-testid="script-title" placeholder="稿件标题">
+        <label class="field" for="script-body">正文</label>
+        <textarea id="script-body" class="script-textarea" aria-label="稿件正文" data-testid="script-body" rows="8"></textarea>
+        <p id="script-editor-stats" class="stats-hint" aria-live="polite"></p>
+        <div class="tool-row">
+          <button type="button" id="btn-paste" aria-label="粘贴剪贴板">粘贴剪贴板</button>
+          <button type="button" id="btn-import-txt" aria-label="导入 txt 文件">导入 .txt</button>
+          <button type="button" id="btn-export-txt" aria-label="导出 txt 文件">导出 .txt</button>
+          <button type="button" id="btn-use-script" class="primary-mini" aria-label="设为当前提词">设为当前提词</button>
+        </div>
+        <input type="file" id="import-file" accept=".txt,text/plain" hidden aria-hidden="true">
+      </div>
+    </aside>
+
+    <div id="backdrop" class="backdrop hidden" aria-hidden="true"></div>
+
+    <dialog id="record-preview-modal" class="modal" aria-label="录后视频预览" data-testid="record-preview-modal">
+      <div class="modal-inner">
+        <video id="record-preview-video" controls playsinline webkit-playsinline aria-label="录制回放" data-testid="record-preview-video"></video>
+        <p id="record-meta" class="record-meta"></p>
+        <div class="modal-actions">
+          <button type="button" id="btn-share-video" class="primary-mini" aria-label="保存到相册或分享">保存到相册 / 分享</button>
+          <a id="btn-download-video" class="primary-mini link-btn" download aria-label="下载视频文件" data-testid="btn-download-video">下载视频文件</a>
+          <button type="button" id="btn-retake-video" aria-label="重拍">重拍</button>
+          <button type="button" id="btn-close-preview" aria-label="关闭预览">关闭</button>
+        </div>
+      </div>
+    </dialog>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>
