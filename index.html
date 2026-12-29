@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=6">
+  <link rel="stylesheet" href="./styles.css?v=7">
 </head>
 <body>
   <div id="app" data-mode="camera" data-ui-visible="true">
@@ -30,6 +30,7 @@
       <span class="rec-dot" aria-hidden="true"></span>
       <span id="rec-time">00:00</span>
     </div>
+    <div id="mic-chip" class="mic-chip hidden" aria-live="polite" data-testid="mic-chip"></div>
 
     <div id="camera-error-banner" class="camera-banner hidden" role="alert" data-testid="camera-error-banner">
       <p id="camera-error-text">无法使用摄像头</p>
@@ -109,9 +110,24 @@
     <aside id="drawer-settings" class="drawer" aria-label="调参面板" data-testid="drawer-settings" hidden>
       <div class="drawer-sheet">
         <header class="drawer-head">
-          <h2>调参 <span class="ver-tag">v6</span></h2>
+          <h2>调参 <span class="ver-tag">v7</span></h2>
           <button type="button" id="close-settings" class="icon-btn" aria-label="关闭调参面板">✕</button>
         </header>
+        <section class="mic-panel" aria-label="收音麦克风设置" data-testid="mic-panel">
+          <div class="mic-panel-head">
+            <span class="mic-panel-title">收音麦克风</span>
+            <button type="button" id="btn-refresh-mics" class="mic-refresh-btn" aria-label="刷新麦克风列表" data-testid="btn-refresh-mics">刷新列表</button>
+          </div>
+          <select id="select-audio-device" class="select-input" aria-label="选择收音麦克风" data-testid="select-audio-device">
+            <option value="auto">自动优先外接麦（猛玛/USB）</option>
+          </select>
+          <p id="mic-active-label" class="mic-active-label" data-testid="mic-active-label">当前收音：等待开启摄像头</p>
+          <div class="mic-meter-track" aria-hidden="true">
+            <div id="mic-meter-fill" class="mic-meter-fill"></div>
+          </div>
+          <label class="toggle-row mic-toggle-row"><input type="checkbox" id="toggle-browser-audio-process" aria-label="浏览器二次降噪和自动增益" data-testid="toggle-browser-audio-process"> 浏览器二次降噪（用猛玛等外接麦请关闭）</label>
+          <p class="mic-tip">LARK A2 建议：切 M 单声道 · RX 音量 3–4 格 · 降噪选弱/中</p>
+        </section>
         <label class="field" for="range-speed"><span>滚动速度</span><span class="field-val-wrap"><span id="val-speed" class="field-val">60</span> px/s</span></label>
         <input type="range" id="range-speed" min="10" max="180" step="5" value="60" aria-label="滚动速度滑块" data-testid="range-speed">
         <label class="field" for="range-font"><span>字体大小</span><span class="field-val-wrap"><span id="val-font" class="field-val">32</span> px</span></label>
@@ -179,6 +195,6 @@
       </div>
     </dialog>
   </div>
-  <script src="./app.js?v=6"></script>
+  <script src="./app.js?v=7"></script>
 </body>
 </html>

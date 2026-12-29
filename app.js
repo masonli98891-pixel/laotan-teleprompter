@@ -39,6 +39,8 @@
     countdown: 5,
     mirrorFrontPreview: true,
     mirrorFrontRecord: true,
+    audioDeviceId: 'auto',
+    browserAudioProcess: false,
     autoHide: true,
     fitContain: false,
     focusGuide: true,
@@ -56,6 +58,7 @@
   const cameraPreview = $('#camera-preview');
   const recBadge = $('#rec-badge');
   const resBadge = $('#camera-res-badge');
+  const micChip = $('#mic-chip');
   const recTimeEl = $('#rec-time');
   const recordBtn = $('#btn-record');
   const playBtn = $('#btn-play-pause');
@@ -83,6 +86,10 @@
   let previewFile = null;
   let mirrorPipeline = null;
   let recordedWasMirrored = false;
+  let micAudioCtx = null;
+  let micMeterRaf = null;
+  let availableAudioInputs = [];
+  let deviceChangeTimer = null;
 
   let isPlaying = false;
   let virtualScrollTop = 0;
@@ -258,6 +265,7 @@
     });
     const mfp = $('#toggle-mirror-front-preview');
     const mfr = $('#toggle-mirror-front-record');
+    const bap = $('#toggle-browser-audio-process');
     const ah = $('#toggle-auto-hide');
     const fc = $('#toggle-fit-contain');
     const fg = $('#toggle-focus-guide');
@@ -265,6 +273,7 @@
     const wl = $('#toggle-wake-lock');
     if (mfp) mfp.checked = settings.mirrorFrontPreview !== false;
     if (mfr) mfr.checked = settings.mirrorFrontRecord !== false;
+    if (bap) bap.checked = !!settings.browserAudioProcess;
     if (ah) ah.checked = settings.autoHide !== false;
     if (fc) fc.checked = !!settings.fitContain;
     if (fg) fg.checked = settings.focusGuide;
@@ -397,7 +406,171 @@
     }
   }
 
+  const EXTERNAL_MIC_RE = /(hollyland|lark|dji|rode|boya|saramonic|shure|usb|wireless|external|lav|headset|airpods|type[- ]?c|lightning|猛玛|大疆|罗德|博雅)/i;
+  const BUILTIN_MIC_RE = /(iphone|built[- ]?in|internal|内置|手机麦克风)/i;
+
+  function isExternalMicLabel(label) {
+    if (!label) return false;
+    if (EXTERNAL_MIC_RE.test(label)) return true;
+    return false;
+  }
+
+  function formatShortMicName(label) {
+    if (!label) return '默认麦';
+    const clean = label.replace(/\s*\([^)]*\)\s*/g, '').trim();
+    return clean.length > 16 ? clean.slice(0, 15) + '…' : (clean || '默认麦');
+  }
+
+  function stopMicMeter() {
+    if (micMeterRaf != null) {
+      cancelAnimationFrame(micMeterRaf);
+      micMeterRaf = null;
+    }
+    if (micAudioCtx) {
+      try { micAudioCtx.close(); } catch (_) { /* ignore */ }
+      micAudioCtx = null;
+    }
+    const fill = $('#mic-meter-fill');
+    if (fill) fill.style.width = '0%';
+  }
+
+  function startMicMeter() {
+    stopMicMeter();
+    if (!cameraStream || activeDrawer !== 'settings' || isRecording) return;
+    const audioTracks = cameraStream.getAudioTracks();
+    if (!audioTracks.length) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try {
+      const ctx = new AC();
+      micAudioCtx = ctx;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const src = ctx.createMediaStreamSource(new MediaStream([audioTracks[0]]));
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const buf = new Uint8Array(analyser.frequencyBinCount);
+      const fill = $('#mic-meter-fill');
+      const tick = () => {
+        if (!micAudioCtx || activeDrawer !== 'settings' || isRecording) {
+          stopMicMeter();
+          return;
+        }
+        analyser.getByteTimeDomainData(buf);
+        let peak = 0;
+        for (let i = 0; i < buf.length; i += 1) {
+          const v = Math.abs(buf[i] - 128) / 128;
+          if (v > peak) peak = v;
+        }
+        if (fill) {
+          const pct = Math.min(100, Math.round(peak * 180));
+          fill.style.width = pct + '%';
+        }
+        micMeterRaf = requestAnimationFrame(tick);
+      };
+      micMeterRaf = requestAnimationFrame(tick);
+    } catch (_) {
+      stopMicMeter();
+    }
+  }
+
+  function updateMicStatusUi() {
+    const labelEl = $('#mic-active-label');
+    const modeText = settings.browserAudioProcess ? '浏览器降噪' : '纯净原声';
+    if (settings.mode !== 'camera' || !cameraStream) {
+      if (labelEl) labelEl.textContent = '当前收音：未开启摄像头';
+      if (micChip) micChip.classList.add('hidden');
+      return;
+    }
+    const track = cameraStream.getAudioTracks()[0];
+    if (!track) {
+      if (labelEl) labelEl.textContent = '当前收音：无音频轨';
+      if (micChip) micChip.classList.add('hidden');
+      return;
+    }
+    const fullLabel = track.label || '系统默认麦克风';
+    const shortName = formatShortMicName(fullLabel);
+    if (labelEl) {
+      labelEl.textContent = '当前收音：' + fullLabel + ' · ' + modeText;
+    }
+    if (micChip) {
+      micChip.textContent = '收音：' + shortName + ' · ' + modeText;
+      micChip.classList.toggle('hidden', isRecording);
+    }
+  }
+
+  async function refreshAudioDevices() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      availableAudioInputs = devices.filter((d) => d.kind === 'audioinput');
+    } catch (_) {
+      availableAudioInputs = [];
+    }
+    const sel = $('#select-audio-device');
+    if (sel) {
+      const prev = settings.audioDeviceId || 'auto';
+      sel.innerHTML = '';
+      const autoOpt = document.createElement('option');
+      autoOpt.value = 'auto';
+      autoOpt.textContent = '自动优先外接麦（猛玛/USB）';
+      sel.appendChild(autoOpt);
+      availableAudioInputs.forEach((d, idx) => {
+        const opt = document.createElement('option');
+        opt.value = d.deviceId;
+        const name = d.label || ('麦克风 ' + (idx + 1));
+        opt.textContent = isExternalMicLabel(name) ? '[外接] ' + name : name;
+        sel.appendChild(opt);
+      });
+      const stillExists = prev === 'auto' || availableAudioInputs.some((d) => d.deviceId === prev);
+      if (!stillExists) {
+        settings.audioDeviceId = 'auto';
+        saveSettings();
+      }
+      sel.value = settings.audioDeviceId || 'auto';
+    }
+    return availableAudioInputs;
+  }
+
+  function findPreferredExternalMic(inputs) {
+    if (!inputs || !inputs.length) return null;
+    const namedExternal = inputs.find((d) => isExternalMicLabel(d.label));
+    if (namedExternal) return namedExternal;
+    // If multiple devices exist with real labels and one isn't clearly built-in/default, prefer it
+    if (inputs.length > 1) {
+      const nonBuiltin = inputs.find((d) =>
+        d.label && d.deviceId !== 'default' && d.deviceId !== 'communications' && !BUILTIN_MIC_RE.test(d.label)
+      );
+      if (nonBuiltin) return nonBuiltin;
+    }
+    return null;
+  }
+
+  function pickTargetAudioDeviceId(inputs) {
+    const chosen = settings.audioDeviceId || 'auto';
+    if (chosen !== 'auto') {
+      const hit = inputs.find((d) => d.deviceId === chosen);
+      if (hit) return hit.deviceId;
+    }
+    const ext = findPreferredExternalMic(inputs);
+    return ext ? ext.deviceId : null;
+  }
+
+  function buildAudioConstraint(deviceId, strictDevice, useRaw) {
+    const base = useRaw
+      ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      : { echoCancellation: false, noiseSuppression: true, autoGainControl: true };
+    if (deviceId) {
+      base.deviceId = strictDevice ? { exact: deviceId } : { ideal: deviceId };
+    }
+    if (useRaw) {
+      base.channelCount = { ideal: 1 };
+    }
+    return base;
+  }
+
   function stopCamera() {
+    stopMicMeter();
     if (cameraStream) {
       cameraStream.getTracks().forEach((t) => {
         try {
@@ -408,9 +581,10 @@
     }
     cameraPreview.srcObject = null;
     if (resBadge) resBadge.classList.add('hidden');
+    if (micChip) micChip.classList.add('hidden');
   }
 
-  async function startCamera() {
+  async function startCamera(isAutoMicRetry) {
     stopCamera();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       showCameraError('当前浏览器不支持摄像头访问');
@@ -420,34 +594,54 @@
       showCameraError('摄像头需要在 HTTPS 或本机 localhost 环境下使用');
       return;
     }
-    const tiers = [
-      {
+    const preInputs = await refreshAudioDevices();
+    const targetAudioId = pickTargetAudioDeviceId(preInputs);
+    const useRaw = !settings.browserAudioProcess;
+
+    const tiers = [];
+    if (targetAudioId) {
+      tiers.push({
         video: {
           facingMode: { ideal: settings.facingMode },
           width: { ideal: 1920 },
           height: { ideal: 1080 },
           frameRate: { ideal: 30 },
         },
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      },
-      {
+        audio: buildAudioConstraint(targetAudioId, true, useRaw),
+      });
+      tiers.push({
         video: {
-          facingMode: settings.facingMode,
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          facingMode: { ideal: settings.facingMode },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
           frameRate: { ideal: 30 },
         },
-        audio: true,
+        audio: buildAudioConstraint(targetAudioId, false, useRaw),
+      });
+    }
+    tiers.push({
+      video: {
+        facingMode: { ideal: settings.facingMode },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+        frameRate: { ideal: 30 },
       },
-      {
-        video: { facingMode: settings.facingMode },
-        audio: true,
+      audio: buildAudioConstraint(null, false, useRaw),
+    });
+    tiers.push({
+      video: {
+        facingMode: settings.facingMode,
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30 },
       },
-    ];
+      audio: buildAudioConstraint(targetAudioId, false, useRaw),
+    });
+    tiers.push({
+      video: { facingMode: settings.facingMode },
+      audio: true,
+    });
+
     let stream = null;
     let lastErr = null;
     for (const constraints of tiers) {
@@ -463,11 +657,27 @@
     }
     if (!stream) {
       const msg = lastErr && (lastErr.name === 'NotAllowedError' || lastErr.name === 'PermissionDeniedError')
-        ? '摄像头权限被拒绝，请在系统设置中允许访问'
+        ? '摄像头或麦克风权限被拒绝，请在系统设置中允许访问'
         : '无法打开摄像头，请检查设备或权限';
       showCameraError(msg);
       return;
     }
+
+    // Re-enumerate after permission grant so iOS/Android reveal real device labels (e.g. LARK A2)
+    const postInputs = await refreshAudioDevices();
+    if (!isAutoMicRetry && (settings.audioDeviceId || 'auto') === 'auto') {
+      const extMic = findPreferredExternalMic(postInputs);
+      const curTrack = stream.getAudioTracks()[0];
+      const curSettings = curTrack && typeof curTrack.getSettings === 'function' ? curTrack.getSettings() : {};
+      const curId = curSettings.deviceId || '';
+      const curLabel = curTrack ? (curTrack.label || '') : '';
+      if (extMic && extMic.deviceId && extMic.deviceId !== curId && !isExternalMicLabel(curLabel)) {
+        stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) { /* ignore */ } });
+        await startCamera(true);
+        return;
+      }
+    }
+
     const vTrack = stream.getVideoTracks()[0];
     if (vTrack && typeof vTrack.getCapabilities === 'function' && typeof vTrack.applyConstraints === 'function') {
       try {
@@ -491,6 +701,8 @@
     cameraPreview.classList.toggle('fit-contain', !!settings.fitContain);
     cameraBanner.classList.add('hidden');
     updateCameraResBadge();
+    updateMicStatusUi();
+    if (activeDrawer === 'settings') startMicMeter();
   }
 
   function showCameraError(text) {
@@ -793,7 +1005,16 @@
     backdrop.classList.toggle('hidden', !which);
     if (activeDrawer) {
       revealUi(false);
+      if (activeDrawer === 'settings') {
+        refreshAudioDevices().then(() => {
+          updateMicStatusUi();
+          startMicMeter();
+        });
+      } else {
+        stopMicMeter();
+      }
     } else {
+      stopMicMeter();
       scheduleAutoHide(isPlaying ? AUTO_HIDE_PLAY_MS : AUTO_HIDE_IDLE_MS);
     }
   }
@@ -975,6 +1196,7 @@
 
   function startRecordingCore() {
     if (!cameraStream || isRecording) return;
+    stopMicMeter();
     recordedChunks = [];
     const mirroredStream = createMirroredRecordStream();
     const recordStream = mirroredStream || cameraStream;
@@ -1019,6 +1241,7 @@
       stopMirrorPipeline();
       stopCamera();
       updateCameraResBadge();
+      updateMicStatusUi();
       showRecordPreview(blob, recordMime || blob.type);
     };
     mediaRecorder.start(1000);
@@ -1026,6 +1249,7 @@
     recordBtn.setAttribute('aria-pressed', 'true');
     recBadge.classList.remove('hidden');
     if (resBadge) resBadge.classList.add('hidden');
+    if (micChip) micChip.classList.add('hidden');
     recStartTs = Date.now();
     recTimeEl.textContent = '00:00';
     recTimerId = setInterval(() => {
@@ -1104,6 +1328,22 @@
       });
     });
 
+    $('#select-audio-device').addEventListener('change', (e) => {
+      settings.audioDeviceId = e.target.value || 'auto';
+      saveSettings();
+      if (settings.mode === 'camera' && !isRecording) startCamera(true);
+    });
+    $('#btn-refresh-mics').addEventListener('click', async () => {
+      await refreshAudioDevices();
+      if (settings.mode === 'camera' && !isRecording) await startCamera(false);
+      else updateMicStatusUi();
+    });
+    $('#toggle-browser-audio-process').addEventListener('change', (e) => {
+      settings.browserAudioProcess = e.target.checked;
+      saveSettings();
+      if (settings.mode === 'camera' && !isRecording) startCamera(true);
+      else updateMicStatusUi();
+    });
     $('#toggle-mirror-front-preview').addEventListener('change', (e) => {
       settings.mirrorFrontPreview = e.target.checked;
       saveSettings();
@@ -1236,6 +1476,20 @@
     $('#btn-retake-video').addEventListener('click', () => closeRecordPreview(true));
     $('#btn-close-preview').addEventListener('click', () => closeRecordPreview(false));
 
+    if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') {
+      navigator.mediaDevices.addEventListener('devicechange', () => {
+        clearTimeout(deviceChangeTimer);
+        deviceChangeTimer = setTimeout(async () => {
+          await refreshAudioDevices();
+          if (settings.mode === 'camera' && !isRecording && (settings.audioDeviceId || 'auto') === 'auto') {
+            await startCamera(false);
+          } else {
+            updateMicStatusUi();
+          }
+        }, 350);
+      });
+    }
+
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') refreshWakeLock();
     });
@@ -1296,8 +1550,8 @@
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (refreshing) return;
-      if (sessionStorage.getItem('laotan_sw_reloaded_v6')) return;
-      sessionStorage.setItem('laotan_sw_reloaded_v6', '1');
+      if (sessionStorage.getItem('laotan_sw_reloaded_v7')) return;
+      sessionStorage.setItem('laotan_sw_reloaded_v7', '1');
       refreshing = true;
       window.location.reload();
     });
