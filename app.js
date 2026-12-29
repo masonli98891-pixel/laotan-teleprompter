@@ -446,8 +446,15 @@
     if (vTrack && typeof vTrack.getCapabilities === 'function' && typeof vTrack.applyConstraints === 'function') {
       try {
         const caps = vTrack.getCapabilities();
-        if (caps && caps.zoom && typeof caps.zoom.min === 'number') {
-          await vTrack.applyConstraints({ advanced: [{ zoom: caps.zoom.min }] });
+        if (
+          caps &&
+          caps.zoom &&
+          typeof caps.zoom.min === 'number' &&
+          typeof caps.zoom.max === 'number' &&
+          caps.zoom.min <= 1 &&
+          caps.zoom.max >= 1
+        ) {
+          await vTrack.applyConstraints({ advanced: [{ zoom: 1 }] });
         }
       } catch (_) { /* ignore unsupported zoom */ }
     }

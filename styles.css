@@ -251,10 +251,8 @@ body {
   flex-direction: column;
   border-radius: 14px;
   background: rgba(11, 14, 20, var(--card-bg-alpha));
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(245, 196, 81, 0.25);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(245, 196, 81, calc(var(--card-bg-alpha) * 0.35));
+  box-shadow: none;
   overflow: hidden;
   touch-action: none;
 }
