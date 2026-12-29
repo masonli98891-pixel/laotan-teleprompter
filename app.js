@@ -37,6 +37,7 @@
     lineHeight: 1.55,
     countdown: 5,
     autoHide: true,
+    fitContain: false,
     focusGuide: true,
     mirrorText: false,
     wakeLock: false,
@@ -51,6 +52,7 @@
   const scriptDisplay = $('#script-display');
   const cameraPreview = $('#camera-preview');
   const recBadge = $('#rec-badge');
+  const resBadge = $('#camera-res-badge');
   const recTimeEl = $('#rec-time');
   const recordBtn = $('#btn-record');
   const playBtn = $('#btn-play-pause');
@@ -238,13 +240,16 @@
       btn.classList.toggle('is-active', Number(btn.dataset.countdown) === settings.countdown);
     });
     const ah = $('#toggle-auto-hide');
+    const fc = $('#toggle-fit-contain');
     const fg = $('#toggle-focus-guide');
     const mt = $('#toggle-mirror-text');
     const wl = $('#toggle-wake-lock');
     if (ah) ah.checked = settings.autoHide !== false;
+    if (fc) fc.checked = !!settings.fitContain;
     if (fg) fg.checked = settings.focusGuide;
     if (mt) mt.checked = settings.mirrorText;
     if (wl) wl.checked = settings.wakeLock;
+    cameraPreview.classList.toggle('fit-contain', !!settings.fitContain);
   }
 
   function renderScriptToDisplay() {
@@ -347,6 +352,25 @@
     applyPrompterLayout();
   }
 
+  function updateCameraResBadge() {
+    if (!resBadge) return;
+    if (settings.mode !== 'camera' || !cameraStream || isRecording) {
+      resBadge.classList.add('hidden');
+      return;
+    }
+    const track = cameraStream.getVideoTracks()[0];
+    const s = track && typeof track.getSettings === 'function' ? track.getSettings() : {};
+    const w = cameraPreview.videoWidth || s.width || 0;
+    const h = cameraPreview.videoHeight || s.height || 0;
+    const fps = s.frameRate ? Math.round(s.frameRate) : 0;
+    if (w && h) {
+      resBadge.textContent = w + '×' + h + (fps ? ' · ' + fps + 'fps' : '');
+      resBadge.classList.remove('hidden');
+    } else {
+      resBadge.classList.add('hidden');
+    }
+  }
+
   function stopCamera() {
     if (cameraStream) {
       cameraStream.getTracks().forEach((t) => {
@@ -357,6 +381,7 @@
       cameraStream = null;
     }
     cameraPreview.srcObject = null;
+    if (resBadge) resBadge.classList.add('hidden');
   }
 
   async function startCamera() {
@@ -369,21 +394,70 @@
       showCameraError('摄像头需要在 HTTPS 或本机 localhost 环境下使用');
       return;
     }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+    const tiers = [
+      {
+        video: {
+          facingMode: { ideal: settings.facingMode },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+          frameRate: { ideal: 30 },
+        },
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      },
+      {
+        video: {
+          facingMode: settings.facingMode,
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30 },
+        },
+        audio: true,
+      },
+      {
         video: { facingMode: settings.facingMode },
         audio: true,
-      });
-      cameraStream = stream;
-      cameraPreview.srcObject = stream;
-      applyMirrorClass();
-      cameraBanner.classList.add('hidden');
-    } catch (err) {
-      const msg = err && err.name === 'NotAllowedError'
+      },
+    ];
+    let stream = null;
+    let lastErr = null;
+    for (const constraints of tiers) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
+          break;
+        }
+      }
+    }
+    if (!stream) {
+      const msg = lastErr && (lastErr.name === 'NotAllowedError' || lastErr.name === 'PermissionDeniedError')
         ? '摄像头权限被拒绝，请在系统设置中允许访问'
         : '无法打开摄像头，请检查设备或权限';
       showCameraError(msg);
+      return;
     }
+    const vTrack = stream.getVideoTracks()[0];
+    if (vTrack && typeof vTrack.getCapabilities === 'function' && typeof vTrack.applyConstraints === 'function') {
+      try {
+        const caps = vTrack.getCapabilities();
+        if (caps && caps.zoom && typeof caps.zoom.min === 'number') {
+          await vTrack.applyConstraints({ advanced: [{ zoom: caps.zoom.min }] });
+        }
+      } catch (_) { /* ignore unsupported zoom */ }
+    }
+    cameraStream = stream;
+    cameraPreview.srcObject = stream;
+    cameraPreview.onloadedmetadata = () => updateCameraResBadge();
+    applyMirrorClass();
+    cameraPreview.classList.toggle('fit-contain', !!settings.fitContain);
+    cameraBanner.classList.add('hidden');
+    updateCameraResBadge();
   }
 
   function showCameraError(text) {
@@ -782,13 +856,22 @@
     recordedChunks = [];
     recordMime = pickRecorderMime();
     recordExt = mimeToExt(recordMime);
-    const options = recordMime ? { mimeType: recordMime } : undefined;
+    const highOpts = {
+      ...(recordMime ? { mimeType: recordMime } : {}),
+      videoBitsPerSecond: 10000000,
+      audioBitsPerSecond: 128000,
+    };
+    const fallbackOpts = recordMime ? { mimeType: recordMime } : undefined;
     try {
-      mediaRecorder = new MediaRecorder(cameraStream, options);
+      mediaRecorder = new MediaRecorder(cameraStream, highOpts);
     } catch {
-      mediaRecorder = new MediaRecorder(cameraStream);
-      recordMime = mediaRecorder.mimeType || '';
-      recordExt = mimeToExt(recordMime);
+      try {
+        mediaRecorder = new MediaRecorder(cameraStream, fallbackOpts);
+      } catch {
+        mediaRecorder = new MediaRecorder(cameraStream);
+        recordMime = mediaRecorder.mimeType || '';
+        recordExt = mimeToExt(recordMime);
+      }
     }
     mediaRecorder.ondataavailable = (e) => {
       if (e.data && e.data.size) recordedChunks.push(e.data);
@@ -801,12 +884,14 @@
       clearInterval(recTimerId);
       recTimerId = null;
       stopCamera();
+      updateCameraResBadge();
       showRecordPreview(blob, recordMime || blob.type);
     };
     mediaRecorder.start(1000);
     isRecording = true;
     recordBtn.setAttribute('aria-pressed', 'true');
     recBadge.classList.remove('hidden');
+    if (resBadge) resBadge.classList.add('hidden');
     recStartTs = Date.now();
     recTimeEl.textContent = '00:00';
     recTimerId = setInterval(() => {
@@ -890,6 +975,11 @@
       saveSettings();
       if (settings.autoHide) scheduleAutoHide(AUTO_HIDE_IDLE_MS);
       else revealUi(false);
+    });
+    $('#toggle-fit-contain').addEventListener('change', (e) => {
+      settings.fitContain = e.target.checked;
+      saveSettings();
+      cameraPreview.classList.toggle('fit-contain', !!settings.fitContain);
     });
     $('#toggle-focus-guide').addEventListener('change', (e) => {
       settings.focusGuide = e.target.checked;

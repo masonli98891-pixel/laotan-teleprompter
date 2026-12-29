@@ -1,4 +1,4 @@
-const CACHE_NAME = 'laotan-prompter-v2';
+const CACHE_NAME = 'laotan-prompter-v3';
 const PRECACHE_URLS = [
   './',
   './index.html',
