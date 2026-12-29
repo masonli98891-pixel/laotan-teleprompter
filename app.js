@@ -5,6 +5,8 @@
   const SCRIPTS_KEY = 'laotan_prompter_scripts_v1';
   const LAYOUT_KEY = 'laotan_prompter_layout_v1';
   const WORDS_PER_MIN = 220;
+  const AUTO_HIDE_IDLE_MS = 3000;
+  const AUTO_HIDE_PLAY_MS = 1200;
 
   const DEFAULT_SCRIPT = {
     id: 'demo-1',
@@ -34,6 +36,7 @@
     textWidth: 85,
     lineHeight: 1.55,
     countdown: 5,
+    autoHide: true,
     focusGuide: true,
     mirrorText: false,
     wakeLock: false,
@@ -83,6 +86,11 @@
 
   let wakeLockSentinel = null;
   let countdownTimer = null;
+  let autoHideTimer = null;
+  let toastTimer = null;
+  let toastShownOnce = false;
+  let activeDrawer = null;
+  let isDraggingLayout = false;
 
   const padTop = () => $('#scroll-pad-top');
   const padBottom = () => $('#scroll-pad-bottom');
@@ -229,9 +237,11 @@
     document.querySelectorAll('.chip-btn[data-countdown]').forEach((btn) => {
       btn.classList.toggle('is-active', Number(btn.dataset.countdown) === settings.countdown);
     });
+    const ah = $('#toggle-auto-hide');
     const fg = $('#toggle-focus-guide');
     const mt = $('#toggle-mirror-text');
     const wl = $('#toggle-wake-lock');
+    if (ah) ah.checked = settings.autoHide !== false;
     if (fg) fg.checked = settings.focusGuide;
     if (mt) mt.checked = settings.mirrorText;
     if (wl) wl.checked = settings.wakeLock;
@@ -259,9 +269,14 @@
 
   function updateScrollPads() {
     const h = scrollEl.clientHeight || window.innerHeight * 0.35;
-    const pad = Math.max(120, Math.floor(h * 0.38));
-    padTop().style.minHeight = pad + 'px';
-    padBottom().style.minHeight = pad + 'px';
+    if (h < 500) {
+      padTop().style.minHeight = Math.max(18, Math.floor(h * 0.14)) + 'px';
+      padBottom().style.minHeight = Math.max(40, Math.floor(h * 0.24)) + 'px';
+    } else {
+      const pad = Math.max(80, Math.floor(h * 0.30));
+      padTop().style.minHeight = pad + 'px';
+      padBottom().style.minHeight = pad + 'px';
+    }
   }
 
   function resetScrollTop() {
@@ -299,8 +314,10 @@
     if (playing) {
       lastScrollFrameTs = null;
       scrollRafId = requestAnimationFrame(scrollLoop);
+      scheduleAutoHide(AUTO_HIDE_PLAY_MS);
     } else {
       stopScrollLoop();
+      revealUi(true);
     }
   }
 
@@ -428,6 +445,8 @@
         startHeight: rect.height,
         pointerId: e.pointerId,
       };
+      isDraggingLayout = true;
+      clearAutoHide();
       (kind === 'top' ? dragTop : resizeBottom).setPointerCapture(e.pointerId);
     }
 
@@ -456,6 +475,8 @@
       }
       saveLayout();
       dragState = null;
+      isDraggingLayout = false;
+      scheduleAutoHide(isPlaying ? AUTO_HIDE_PLAY_MS : AUTO_HIDE_IDLE_MS);
     }
 
     dragTop.addEventListener('pointerdown', (e) => pointerDown('top', e));
@@ -468,10 +489,62 @@
     resizeBottom.addEventListener('pointercancel', pointerUp);
   }
 
+  function clearAutoHide() {
+    if (autoHideTimer) {
+      clearTimeout(autoHideTimer);
+      autoHideTimer = null;
+    }
+  }
+
+  function isPreviewModalOpen() {
+    const modal = $('#record-preview-modal');
+    return !!(modal && modal.open);
+  }
+
+  function canAutoHide() {
+    return settings.autoHide !== false && !activeDrawer && !isPreviewModalOpen() && !isDraggingLayout;
+  }
+
+  function scheduleAutoHide(delayMs) {
+    clearAutoHide();
+    if (!canAutoHide()) return;
+    const ms = typeof delayMs === 'number' ? delayMs : (isPlaying ? AUTO_HIDE_PLAY_MS : AUTO_HIDE_IDLE_MS);
+    autoHideTimer = setTimeout(() => {
+      autoHideTimer = null;
+      if (canAutoHide()) {
+        setUiVisible(false);
+      }
+    }, ms);
+  }
+
+  function showAutoHideToastOnce() {
+    if (toastShownOnce) return;
+    const toast = $('#autohide-toast');
+    if (!toast) return;
+    toastShownOnce = true;
+    toast.classList.add('is-visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toast.classList.remove('is-visible');
+    }, 1800);
+  }
+
   function setUiVisible(visible) {
+    const wasVisible = app.dataset.uiVisible !== 'false';
     app.dataset.uiVisible = visible ? 'true' : 'false';
-    $('#restore-ui-capsule').classList.toggle('hidden', visible);
-    $('#immersive-hint').classList.toggle('hidden', visible);
+    if (!visible) {
+      clearAutoHide();
+      if (wasVisible) showAutoHideToastOnce();
+    } else {
+      const toast = $('#autohide-toast');
+      if (toast) toast.classList.remove('is-visible');
+    }
+  }
+
+  function revealUi(rehide = true) {
+    setUiVisible(true);
+    if (rehide) scheduleAutoHide(isPlaying ? AUTO_HIDE_PLAY_MS : AUTO_HIDE_IDLE_MS);
+    else clearAutoHide();
   }
 
   function nudgeScroll(delta) {
@@ -515,12 +588,18 @@
   }
 
   function openDrawer(which) {
+    activeDrawer = which || null;
     const settingsDrawer = $('#drawer-settings');
     const scriptsDrawer = $('#drawer-scripts');
     const backdrop = $('#backdrop');
     settingsDrawer.hidden = which !== 'settings';
     scriptsDrawer.hidden = which !== 'scripts';
     backdrop.classList.toggle('hidden', !which);
+    if (activeDrawer) {
+      revealUi(false);
+    } else {
+      scheduleAutoHide(isPlaying ? AUTO_HIDE_PLAY_MS : AUTO_HIDE_IDLE_MS);
+    }
   }
 
   function closeDrawers() {
@@ -673,6 +752,7 @@
     dl.href = previewObjectUrl;
     dl.download = '口播录制.' + recordExt;
     const modal = $('#record-preview-modal');
+    clearAutoHide();
     if (typeof modal.showModal === 'function') modal.showModal();
     else modal.setAttribute('open', '');
   }
@@ -683,6 +763,7 @@
     else modal.removeAttribute('open');
     revokePreviewUrl();
     if (retake && settings.mode === 'camera') startCamera();
+    scheduleAutoHide(isPlaying ? AUTO_HIDE_PLAY_MS : AUTO_HIDE_IDLE_MS);
   }
 
   async function shareVideo() {
@@ -731,6 +812,7 @@
     recTimerId = setInterval(() => {
       recTimeEl.textContent = formatDuration((Date.now() - recStartTs) / 1000);
     }, 250);
+    scheduleAutoHide(AUTO_HIDE_PLAY_MS);
   }
 
   function stopRecording() {
@@ -803,6 +885,12 @@
       });
     });
 
+    $('#toggle-auto-hide').addEventListener('change', (e) => {
+      settings.autoHide = e.target.checked;
+      saveSettings();
+      if (settings.autoHide) scheduleAutoHide(AUTO_HIDE_IDLE_MS);
+      else revealUi(false);
+    });
     $('#toggle-focus-guide').addEventListener('change', (e) => {
       settings.focusGuide = e.target.checked;
       saveSettings();
@@ -828,13 +916,53 @@
   }
 
   function bindUi() {
-    $('#mode-camera').addEventListener('click', () => setMode('camera'));
-    $('#mode-prompter').addEventListener('click', () => setMode('prompter'));
-    $('#btn-flip-camera').addEventListener('click', () => flipCamera());
+    $('#mode-camera').addEventListener('click', () => { setMode('camera'); scheduleAutoHide(AUTO_HIDE_IDLE_MS); });
+    $('#mode-prompter').addEventListener('click', () => { setMode('prompter'); scheduleAutoHide(AUTO_HIDE_IDLE_MS); });
+    $('#btn-flip-camera').addEventListener('click', () => { flipCamera(); scheduleAutoHide(AUTO_HIDE_IDLE_MS); });
     $('#btn-hide-ui').addEventListener('click', () => setUiVisible(false));
-    $('#restore-ui-capsule').addEventListener('click', () => setUiVisible(true));
-    app.addEventListener('click', (e) => {
-      if (app.dataset.uiVisible === 'false' && e.target === app) setUiVisible(true);
+
+    // Reset auto-hide timer whenever user interacts with top/bottom controls
+    ['#top-bar', '#bottom-bar'].forEach((sel) => {
+      const bar = $(sel);
+      if (!bar) return;
+      ['pointerdown', 'click', 'input'].forEach((evt) => {
+        bar.addEventListener(evt, () => {
+          if (app.dataset.uiVisible !== 'false') {
+            scheduleAutoHide(isPlaying ? AUTO_HIDE_PLAY_MS : AUTO_HIDE_IDLE_MS);
+          }
+        }, { passive: true });
+      });
+    });
+
+    // Tap anywhere on prompter card or camera layer (excluding drag handles/buttons/scroll gestures) to toggle UI
+    let tapState = null;
+    ['#prompter-card', '#camera-layer'].forEach((sel) => {
+      const target = $(sel);
+      if (!target) return;
+      target.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('.handle-bar, button, a, input, textarea, select, label')) {
+          tapState = null;
+          return;
+        }
+        tapState = { x: e.clientX, y: e.clientY, t: Date.now(), id: e.pointerId };
+      }, { passive: true });
+      target.addEventListener('pointerup', (e) => {
+        if (!tapState || e.pointerId !== tapState.id) return;
+        const dx = Math.abs(e.clientX - tapState.x);
+        const dy = Math.abs(e.clientY - tapState.y);
+        const dt = Date.now() - tapState.t;
+        tapState = null;
+        if (dx < 10 && dy < 10 && dt < 350) {
+          if (app.dataset.uiVisible === 'false') {
+            revealUi(true);
+          } else {
+            setUiVisible(false);
+          }
+        }
+      }, { passive: true });
+      target.addEventListener('pointercancel', () => {
+        tapState = null;
+      }, { passive: true });
     });
 
     $('#btn-retry-camera').addEventListener('click', () => startCamera());
@@ -915,7 +1043,8 @@
           resetScrollTop();
           break;
         case 'KeyH':
-          setUiVisible(app.dataset.uiVisible !== 'false');
+          if (app.dataset.uiVisible === 'false') revealUi(true);
+          else setUiVisible(false);
           break;
         default:
           break;
@@ -954,6 +1083,9 @@
     setMode(settings.mode);
     refreshWakeLock();
     registerServiceWorker();
+    if (settings.autoHide !== false) {
+      scheduleAutoHide(AUTO_HIDE_IDLE_MS);
+    }
   }
 
   init();

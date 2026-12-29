@@ -19,15 +19,16 @@
         <button type="button" id="mode-camera" class="seg-btn is-active" role="tab" aria-selected="true" aria-label="拍摄模式" data-testid="mode-camera">拍摄</button>
         <button type="button" id="mode-prompter" class="seg-btn" role="tab" aria-selected="false" aria-label="纯提词模式" data-testid="mode-prompter">纯提词</button>
       </div>
-      <div id="rec-badge" class="rec-badge hidden" aria-live="polite" aria-label="录制计时">
-        <span class="rec-dot" aria-hidden="true"></span>
-        <span id="rec-time">00:00</span>
-      </div>
       <div class="top-actions">
         <button type="button" id="btn-flip-camera" class="icon-btn" aria-label="切换前置后置镜头" data-testid="flip-camera" title="切换镜头">⟳</button>
         <button type="button" id="btn-hide-ui" class="icon-btn" aria-label="隐藏界面" data-testid="hide-ui" title="隐藏界面">◐</button>
       </div>
     </header>
+
+    <div id="rec-badge" class="rec-badge hidden" aria-live="polite" aria-label="录制计时">
+      <span class="rec-dot" aria-hidden="true"></span>
+      <span id="rec-time">00:00</span>
+    </div>
 
     <div id="camera-error-banner" class="camera-banner hidden" role="alert" data-testid="camera-error-banner">
       <p id="camera-error-text">无法使用摄像头</p>
@@ -98,8 +99,7 @@
       </div>
     </footer>
 
-    <button type="button" id="restore-ui-capsule" class="restore-capsule hidden" aria-label="显示控制" data-testid="restore-ui">显示控制</button>
-    <p id="immersive-hint" class="immersive-hint hidden" aria-hidden="true">轻触屏幕继续</p>
+    <div id="autohide-toast" class="autohide-toast" role="status" aria-live="polite" data-testid="autohide-toast">控制栏已隐藏 · 轻触屏幕呼出</div>
 
     <div id="countdown-overlay" class="countdown-overlay hidden" aria-live="assertive" data-testid="countdown-overlay">
       <span id="countdown-num"></span>
@@ -129,6 +129,7 @@
           <button type="button" class="chip-btn" data-countdown="3" aria-label="倒计时三秒">3 秒</button>
           <button type="button" class="chip-btn is-active" data-countdown="5" aria-label="倒计时五秒">5 秒</button>
         </fieldset>
+        <label class="toggle-row"><input type="checkbox" id="toggle-auto-hide" checked aria-label="自动隐藏控制栏" data-testid="toggle-auto-hide"> 自动隐藏控制栏（轻触屏幕呼出）</label>
         <label class="toggle-row"><input type="checkbox" id="toggle-focus-guide" checked aria-label="焦距引导线"> 焦距引导线</label>
         <label class="toggle-row"><input type="checkbox" id="toggle-mirror-text" aria-label="文字镜像分光镜"> 文字镜像（分光镜）</label>
         <label class="toggle-row"><input type="checkbox" id="toggle-wake-lock" aria-label="屏幕常亮"> 屏幕常亮</label>
