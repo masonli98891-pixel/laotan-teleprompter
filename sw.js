@@ -1,9 +1,9 @@
-const CACHE_NAME = 'laotan-prompter-v8';
+const CACHE_NAME = 'laotan-prompter-v8b';
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './styles.css?v=8',
-  './app.js?v=8',
+  './styles.css?v=8.1',
+  './app.js?v=8.1',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

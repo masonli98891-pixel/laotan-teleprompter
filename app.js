@@ -508,13 +508,16 @@
     }
   }
 
-  async function refreshAudioDevices() {
+  async function refreshAudioDevices(timeoutMs = 1500) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
     try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
+      const devices = await Promise.race([
+        navigator.mediaDevices.enumerateDevices(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('ENUM_TIMEOUT')), timeoutMs)),
+      ]);
       availableAudioInputs = devices.filter((d) => d.kind === 'audioinput');
     } catch (_) {
-      availableAudioInputs = [];
+      // Keep existing list on timeout instead of stalling camera startup
     }
     const sel = $('#select-audio-device');
     if (sel) {
@@ -604,7 +607,10 @@
       showCameraError('摄像头需要在 HTTPS 或本机 localhost 环境下使用');
       return;
     }
-    const preInputs = await refreshAudioDevices();
+    // Never block initial getUserMedia() behind enumerateDevices() on cold mobile start
+    const preInputs = (availableAudioInputs.length > 0 || (settings.audioDeviceId && settings.audioDeviceId !== 'auto'))
+      ? await refreshAudioDevices(1000)
+      : [];
     if (reqId !== cameraReqSeq || settings.mode !== 'camera') return;
     const targetAudioId = pickTargetAudioDeviceId(preInputs);
     const useRaw = !settings.browserAudioProcess;
