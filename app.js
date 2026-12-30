@@ -839,6 +839,7 @@
     if (settings.mode === 'prompter') {
       prompterCard.style.top = '';
       prompterCard.style.height = '';
+      updateScrollPads();
       return;
     }
     const safeTop = Math.max(
@@ -851,6 +852,7 @@
     const height = layout.heightPx != null ? layout.heightPx : defaultH;
     prompterCard.style.top = top + 'px';
     prompterCard.style.height = Math.max(120, Math.min(height, window.innerHeight * 0.72)) + 'px';
+    updateScrollPads();
   }
 
   function clampLayoutTop(px) {
@@ -1645,9 +1647,9 @@
       scriptsState.activeId = scriptsState.scripts[0].id;
     }
     app.dataset.mode = settings.mode;
+    applyPrompterLayout();
     applyCssVars();
     renderScriptToDisplay();
-    applyPrompterLayout();
     setupDragResize();
     bindSettingsControls();
     bindUi();
