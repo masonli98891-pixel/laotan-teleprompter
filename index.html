@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=7">
+  <link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
   <div id="app" data-mode="camera" data-ui-visible="true">
@@ -103,14 +103,15 @@
 
     <div id="autohide-toast" class="autohide-toast" role="status" aria-live="polite" data-testid="autohide-toast">控制栏已隐藏 · 轻触屏幕呼出</div>
 
-    <div id="countdown-overlay" class="countdown-overlay hidden" aria-live="assertive" data-testid="countdown-overlay">
+    <div id="countdown-overlay" class="countdown-overlay hidden" role="button" tabindex="0" aria-live="assertive" aria-label="轻触取消倒计时" data-testid="countdown-overlay">
       <span id="countdown-num"></span>
+      <span class="countdown-hint">轻触屏幕取消</span>
     </div>
 
     <aside id="drawer-settings" class="drawer" aria-label="调参面板" data-testid="drawer-settings" hidden>
       <div class="drawer-sheet">
         <header class="drawer-head">
-          <h2>调参 <span class="ver-tag">v7</span></h2>
+          <h2>调参 <span class="ver-tag">v8</span></h2>
           <button type="button" id="close-settings" class="icon-btn" aria-label="关闭调参面板">✕</button>
         </header>
         <section class="mic-panel" aria-label="收音麦克风设置" data-testid="mic-panel">
@@ -195,6 +196,6 @@
       </div>
     </dialog>
   </div>
-  <script src="./app.js?v=7"></script>
+  <script src="./app.js?v=8"></script>
 </body>
 </html>

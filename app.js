@@ -90,6 +90,9 @@
   let micMeterRaf = null;
   let availableAudioInputs = [];
   let deviceChangeTimer = null;
+  let cameraReqSeq = 0;
+  let lastRecordedDurationSec = 0;
+  let suppressPreviewAfterStop = false;
 
   let isPlaying = false;
   let virtualScrollTop = 0;
@@ -379,7 +382,13 @@
     $('#mode-camera').setAttribute('aria-selected', mode === 'camera' ? 'true' : 'false');
     $('#mode-prompter').setAttribute('aria-selected', mode === 'prompter' ? 'true' : 'false');
     if (mode === 'prompter') {
-      stopCamera();
+      cancelCountdown();
+      if (isRecording) {
+        suppressPreviewAfterStop = true;
+        stopRecording();
+      } else {
+        stopCamera();
+      }
       cameraBanner.classList.add('hidden');
     } else {
       startCamera();
@@ -585,6 +594,7 @@
   }
 
   async function startCamera(isAutoMicRetry) {
+    const reqId = ++cameraReqSeq;
     stopCamera();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       showCameraError('当前浏览器不支持摄像头访问');
@@ -595,6 +605,7 @@
       return;
     }
     const preInputs = await refreshAudioDevices();
+    if (reqId !== cameraReqSeq || settings.mode !== 'camera') return;
     const targetAudioId = pickTargetAudioDeviceId(preInputs);
     const useRaw = !settings.browserAudioProcess;
 
@@ -656,6 +667,7 @@
       }
     }
     if (!stream) {
+      if (reqId !== cameraReqSeq || settings.mode !== 'camera') return;
       const msg = lastErr && (lastErr.name === 'NotAllowedError' || lastErr.name === 'PermissionDeniedError')
         ? '摄像头或麦克风权限被拒绝，请在系统设置中允许访问'
         : '无法打开摄像头，请检查设备或权限';
@@ -663,8 +675,17 @@
       return;
     }
 
+    if (reqId !== cameraReqSeq || settings.mode !== 'camera') {
+      stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) { /* ignore */ } });
+      return;
+    }
+
     // Re-enumerate after permission grant so iOS/Android reveal real device labels (e.g. LARK A2)
     const postInputs = await refreshAudioDevices();
+    if (reqId !== cameraReqSeq || settings.mode !== 'camera') {
+      stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) { /* ignore */ } });
+      return;
+    }
     if (!isAutoMicRetry && (settings.audioDeviceId || 'auto') === 'auto') {
       const extMic = findPreferredExternalMic(postInputs);
       const curTrack = stream.getAudioTracks()[0];
@@ -925,16 +946,21 @@
     }, ms);
   }
 
-  function showAutoHideToastOnce() {
-    if (toastShownOnce) return;
+  function showToast(text, durationMs = 2000) {
     const toast = $('#autohide-toast');
     if (!toast) return;
-    toastShownOnce = true;
+    toast.textContent = text;
     toast.classList.add('is-visible');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toast.classList.remove('is-visible');
-    }, 1800);
+    }, durationMs);
+  }
+
+  function showAutoHideToastOnce() {
+    if (toastShownOnce) return;
+    toastShownOnce = true;
+    showToast('控制栏已隐藏 · 轻触屏幕呼出', 1800);
   }
 
   function setUiVisible(visible) {
@@ -1113,19 +1139,23 @@
       const ta = $('#script-body');
       ta.value = (ta.value ? ta.value + '\n' : '') + text;
       persistEditor();
+      showToast('已从剪贴板粘贴', 1500);
     } catch {
-      alert('无法读取剪贴板，请检查浏览器权限或使用导入功能');
+      showToast('无法读取剪贴板，请使用「导入 .txt」或长按粘贴', 2600);
     }
   }
 
   function exportTxt() {
     const s = getActiveScript();
     const blob = new Blob([s.body || ''], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = url;
     a.download = (s.title || '稿件') + '.txt';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(a.href);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
 
   function importTxt(file) {
@@ -1160,11 +1190,16 @@
     vid.src = previewObjectUrl;
     const mb = (blob.size / (1024 * 1024)).toFixed(2);
     const mirrorTag = recordedWasMirrored ? ' · 前置镜像' : '';
+    const fallbackDur = formatDuration(lastRecordedDurationSec);
     vid.onloadedmetadata = () => {
+      const d = (vid.duration && isFinite(vid.duration) && vid.duration > 0)
+        ? formatDuration(vid.duration)
+        : fallbackDur;
       $('#record-meta').textContent =
-        '时长 ' + formatDuration(vid.duration) + ' · 大小 ' + mb + ' MB · 格式 ' + (recordMime || blob.type || '未知') + mirrorTag;
+        '时长 ' + d + ' · 大小 ' + mb + ' MB · 格式 ' + (recordMime || blob.type || '未知') + mirrorTag;
     };
-    $('#record-meta').textContent = '大小 ' + mb + ' MB · 格式 ' + (recordMime || blob.type || '未知') + mirrorTag;
+    $('#record-meta').textContent =
+      '时长 ' + fallbackDur + ' · 大小 ' + mb + ' MB · 格式 ' + (recordMime || blob.type || '未知') + mirrorTag;
     const dl = $('#btn-download-video');
     dl.href = previewObjectUrl;
     dl.download = '口播录制.' + recordExt;
@@ -1179,7 +1214,8 @@
     if (typeof modal.close === 'function') modal.close();
     else modal.removeAttribute('open');
     revokePreviewUrl();
-    if (retake && settings.mode === 'camera') startCamera();
+    if (retake) resetScrollTop();
+    if (settings.mode === 'camera') startCamera();
     scheduleAutoHide(isPlaying ? AUTO_HIDE_PLAY_MS : AUTO_HIDE_IDLE_MS);
   }
 
@@ -1233,16 +1269,22 @@
     };
     mediaRecorder.onstop = () => {
       const blob = new Blob(recordedChunks, { type: recordMime || mediaRecorder.mimeType || 'video/webm' });
+      lastRecordedDurationSec = recStartTs ? Math.max(0.5, (Date.now() - recStartTs) / 1000) : 0;
+      const skipPreview = suppressPreviewAfterStop;
+      suppressPreviewAfterStop = false;
       isRecording = false;
       recordBtn.setAttribute('aria-pressed', 'false');
       recBadge.classList.add('hidden');
       clearInterval(recTimerId);
       recTimerId = null;
+      setPlaying(false);
       stopMirrorPipeline();
       stopCamera();
       updateCameraResBadge();
       updateMicStatusUi();
-      showRecordPreview(blob, recordMime || blob.type);
+      if (!skipPreview) {
+        showRecordPreview(blob, recordMime || blob.type);
+      }
     };
     mediaRecorder.start(1000);
     isRecording = true;
@@ -1255,6 +1297,7 @@
     recTimerId = setInterval(() => {
       recTimeEl.textContent = formatDuration((Date.now() - recStartTs) / 1000);
     }, 250);
+    if (!isPlaying) setPlaying(true);
     scheduleAutoHide(AUTO_HIDE_PLAY_MS);
   }
 
@@ -1264,7 +1307,21 @@
     }
   }
 
+  function cancelCountdown() {
+    if (countdownTimer) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+    const overlay = $('#countdown-overlay');
+    if (overlay) overlay.classList.add('hidden');
+  }
+
   function runCountdownThenRecord() {
+    if (countdownTimer) {
+      cancelCountdown();
+      showToast('已取消录制', 1200);
+      return;
+    }
     const sec = settings.countdown;
     if (!sec) {
       startRecordingCore();
@@ -1275,12 +1332,10 @@
     overlay.classList.remove('hidden');
     let left = sec;
     numEl.textContent = String(left);
-    clearInterval(countdownTimer);
     countdownTimer = setInterval(() => {
       left -= 1;
       if (left <= 0) {
-        clearInterval(countdownTimer);
-        overlay.classList.add('hidden');
+        cancelCountdown();
         startRecordingCore();
       } else {
         numEl.textContent = String(left);
@@ -1290,6 +1345,11 @@
 
   function toggleRecord() {
     if (settings.mode !== 'camera') return;
+    if (countdownTimer) {
+      cancelCountdown();
+      showToast('已取消录制', 1200);
+      return;
+    }
     if (isRecording) {
       stopRecording();
       return;
@@ -1475,6 +1535,13 @@
     $('#btn-share-video').addEventListener('click', shareVideo);
     $('#btn-retake-video').addEventListener('click', () => closeRecordPreview(true));
     $('#btn-close-preview').addEventListener('click', () => closeRecordPreview(false));
+    $('#countdown-overlay').addEventListener('click', () => {
+      cancelCountdown();
+      showToast('已取消录制', 1200);
+    });
+    if (recBadge) {
+      recBadge.addEventListener('click', () => revealUi(true));
+    }
 
     if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') {
       navigator.mediaDevices.addEventListener('devicechange', () => {
@@ -1547,11 +1614,12 @@
 
   function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
+    const hadControllerAtBoot = !!navigator.serviceWorker.controller;
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshing) return;
-      if (sessionStorage.getItem('laotan_sw_reloaded_v7')) return;
-      sessionStorage.setItem('laotan_sw_reloaded_v7', '1');
+      if (!hadControllerAtBoot || refreshing) return;
+      if (sessionStorage.getItem('laotan_sw_reloaded_v8')) return;
+      sessionStorage.setItem('laotan_sw_reloaded_v8', '1');
       refreshing = true;
       window.location.reload();
     });

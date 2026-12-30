@@ -62,9 +62,14 @@ body {
   min-height: calc(var(--top-bar-h) + var(--safe-top));
   padding: calc(6px + var(--safe-top)) calc(10px + var(--safe-right)) 8px calc(10px + var(--safe-left));
   background: linear-gradient(180deg, rgba(11, 14, 20, 0.96) 0%, rgba(11, 14, 20, 0.82) 70%, rgba(11, 14, 20, 0) 100%);
-  pointer-events: auto;
+  pointer-events: none;
   transition: opacity 0.24s ease, transform 0.24s ease;
   will-change: opacity, transform;
+}
+
+.top-bar .seg-control,
+.top-bar .top-actions {
+  pointer-events: auto;
 }
 
 #app[data-ui-visible="false"] .top-bar {
@@ -150,7 +155,8 @@ body {
   border: 1px solid rgba(239, 68, 68, 0.5);
   font-variant-numeric: tabular-nums;
   font-size: 13px;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 .rec-dot {
@@ -320,7 +326,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 20px;
+  min-height: 26px;
   cursor: grab;
   touch-action: none;
   transition: opacity 0.2s ease;
@@ -637,6 +643,8 @@ body {
   inset: 0;
   z-index: 80;
   display: flex;
+  flex-direction: column;
+  gap: 16px;
   align-items: center;
   justify-content: center;
   background: rgba(0, 0, 0, 0.55);
@@ -644,6 +652,18 @@ body {
   font-weight: 700;
   color: var(--amber);
   text-shadow: 0 4px 24px rgba(0, 0, 0, 0.8);
+  cursor: pointer;
+}
+
+.countdown-hint {
+  font-size: 15px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.88);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(11, 14, 20, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  text-shadow: none;
 }
 
 .backdrop {
