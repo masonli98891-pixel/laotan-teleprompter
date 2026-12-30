@@ -235,15 +235,19 @@
     return 'webm';
   }
 
-  function applyCssVars() {
-    document.documentElement.style.setProperty('--card-bg-alpha', String(settings.bgOpacity / 100));
-    document.documentElement.style.setProperty('--text-opacity', String(settings.textOpacity / 100));
-    document.documentElement.style.setProperty('--font-size-px', settings.fontSize + 'px');
-    document.documentElement.style.setProperty('--line-height', String(settings.lineHeight));
-    document.documentElement.style.setProperty('--text-width-pct', settings.textWidth + '%');
+  function applyPrompterStyleVars() {
+    prompterCard.style.setProperty('--card-bg-alpha', String(settings.bgOpacity / 100));
+    prompterCard.style.setProperty('--text-opacity', String(settings.textOpacity / 100));
+    prompterCard.style.setProperty('--font-size-px', settings.fontSize + 'px');
+    prompterCard.style.setProperty('--line-height', String(settings.lineHeight));
+    prompterCard.style.setProperty('--text-width-pct', settings.textWidth + '%');
     app.dataset.mirrorText = settings.mirrorText ? 'true' : 'false';
     app.dataset.focusGuide = settings.focusGuide ? 'true' : 'false';
     speedPill.textContent = settings.speed + ' px/s';
+  }
+
+  function applyCssVars() {
+    applyPrompterStyleVars();
     syncSettingsUi();
     updateScrollPads();
   }
@@ -282,8 +286,6 @@
     if (fg) fg.checked = settings.focusGuide;
     if (mt) mt.checked = settings.mirrorText;
     if (wl) wl.checked = settings.wakeLock;
-    applyMirrorClass();
-    cameraPreview.classList.toggle('fit-contain', !!settings.fitContain);
   }
 
   function renderScriptToDisplay() {
@@ -1002,7 +1004,11 @@
   function adjustSpeed(delta) {
     settings.speed = Math.min(180, Math.max(10, settings.speed + delta));
     saveSettings();
-    applyCssVars();
+    speedPill.textContent = settings.speed + ' px/s';
+    const r = document.getElementById('range-speed');
+    const v = document.getElementById('val-speed');
+    if (r) r.value = String(settings.speed);
+    if (v) v.textContent = String(settings.speed);
   }
 
   async function requestWakeLock() {
@@ -1372,13 +1378,58 @@
   }
 
   function bindSettingsControls() {
+    let sliderRafId = null;
+    const pendingSliderUpdates = {};
+    const flushSliders = () => {
+      sliderRafId = null;
+      const keys = Object.keys(pendingSliderUpdates);
+      if (!keys.length) return;
+      let needPadUpdate = false;
+      keys.forEach((k) => {
+        const val = pendingSliderUpdates[k];
+        delete pendingSliderUpdates[k];
+        if (k === 'speed') {
+          speedPill.textContent = val + ' px/s';
+          const v = document.getElementById('val-speed');
+          if (v) v.textContent = String(val);
+        } else if (k === 'fontSize') {
+          prompterCard.style.setProperty('--font-size-px', val + 'px');
+          const v = document.getElementById('val-font');
+          if (v) v.textContent = String(val);
+          needPadUpdate = true;
+        } else if (k === 'bgOpacity') {
+          prompterCard.style.setProperty('--card-bg-alpha', String(val / 100));
+          const v = document.getElementById('val-bg-opacity');
+          if (v) v.textContent = String(val);
+        } else if (k === 'textOpacity') {
+          prompterCard.style.setProperty('--text-opacity', String(val / 100));
+          const v = document.getElementById('val-text-opacity');
+          if (v) v.textContent = String(val);
+        } else if (k === 'textWidth') {
+          prompterCard.style.setProperty('--text-width-pct', val + '%');
+          const v = document.getElementById('val-text-width');
+          if (v) v.textContent = String(val);
+          needPadUpdate = true;
+        } else if (k === 'lineHeight') {
+          prompterCard.style.setProperty('--line-height', String(val));
+          const v = document.getElementById('val-line-height');
+          if (v) v.textContent = Number(val).toFixed(2);
+          needPadUpdate = true;
+        }
+      });
+      if (needPadUpdate) updateScrollPads();
+    };
     const bindRange = (id, key, parser) => {
       const el = document.getElementById(id);
       if (!el) return;
       el.addEventListener('input', () => {
-        settings[key] = parser(el.value);
+        const parsed = parser(el.value);
+        settings[key] = parsed;
         saveSettings();
-        applyCssVars();
+        pendingSliderUpdates[key] = parsed;
+        if (sliderRafId == null) {
+          sliderRafId = requestAnimationFrame(flushSliders);
+        }
       });
     };
     bindRange('range-speed', 'speed', (v) => Number(v));
@@ -1435,12 +1486,12 @@
     $('#toggle-focus-guide').addEventListener('change', (e) => {
       settings.focusGuide = e.target.checked;
       saveSettings();
-      applyCssVars();
+      app.dataset.focusGuide = settings.focusGuide ? 'true' : 'false';
     });
     $('#toggle-mirror-text').addEventListener('change', (e) => {
       settings.mirrorText = e.target.checked;
       saveSettings();
-      applyCssVars();
+      app.dataset.mirrorText = settings.mirrorText ? 'true' : 'false';
     });
     $('#toggle-wake-lock').addEventListener('change', (e) => {
       settings.wakeLock = e.target.checked;
@@ -1452,6 +1503,8 @@
       settings = { ...DEFAULT_SETTINGS, mode: settings.mode, facingMode: settings.facingMode, currentScriptId: settings.currentScriptId };
       saveSettings();
       applyCssVars();
+      applyMirrorClass();
+      cameraPreview.classList.toggle('fit-contain', !!settings.fitContain);
       renderScriptToDisplay();
     });
   }
@@ -1626,8 +1679,8 @@
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!hadControllerAtBoot || refreshing) return;
-      if (sessionStorage.getItem('laotan_sw_reloaded_v8')) return;
-      sessionStorage.setItem('laotan_sw_reloaded_v8', '1');
+      if (sessionStorage.getItem('laotan_sw_reloaded_v9')) return;
+      sessionStorage.setItem('laotan_sw_reloaded_v9', '1');
       refreshing = true;
       window.location.reload();
     });
@@ -1649,6 +1702,8 @@
     app.dataset.mode = settings.mode;
     applyPrompterLayout();
     applyCssVars();
+    applyMirrorClass();
+    cameraPreview.classList.toggle('fit-contain', !!settings.fitContain);
     renderScriptToDisplay();
     setupDragResize();
     bindSettingsControls();
